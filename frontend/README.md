@@ -1,20 +1,23 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Family_CF — Elite CrossFit (Frontend)
 
-# Run and deploy your AI Studio app
+Сайт кроссфит-зала Family_CF на React + TypeScript + Vite.
 
-This contains everything you need to run your app locally.
+## Запуск локально
 
-View your app in AI Studio: https://ai.studio/apps/5fe81a65-a416-4f8f-9915-51390719ed5b
+**Требования:** Node.js
 
-## Run Locally
-
-**Prerequisites:**  Node.js
-
-
-1. Install dependencies:
+1. Установите зависимости:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Скопируйте `.env.example` в `.env` и при необходимости укажите адрес backend в `VITE_API_URL`
+   (по умолчанию `http://localhost:8000/api`)
+3. Запустите dev-сервер:
    `npm run dev`
+
+## Скрипты
+
+- `npm run dev` — режим разработки
+- `npm run build` — продакшн-сборка в `dist/`
+- `npm run preview` — предпросмотр сборки
+- `npm run lint` — проверка типов (`tsc --noEmit`)
+
+Backend (Django REST API) находится в каталоге `../backend`.

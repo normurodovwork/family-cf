@@ -3,35 +3,102 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { motion, AnimatePresence } from "motion/react";
-import { 
-  Shield, 
-  Users, 
-  Calendar, 
-  MapPin, 
-  Phone, 
-  Instagram, 
-  ChevronRight, 
-  Clock, 
-  Zap, 
+import { motion, AnimatePresence, useScroll, useSpring, useTransform, useInView, useMotionValue, animate } from "motion/react";
+import {
+  Calendar,
+  MapPin,
+  Phone,
+  Instagram,
+  ChevronRight,
+  Clock,
+  Zap,
   Trophy,
   Menu,
   X,
   Dumbbell,
   Target,
   CheckCircle2,
-  Star,
   Quote,
   ArrowRight,
   Facebook,
-  Twitter
+  Send
 } from "lucide-react";
-import { useState, useEffect, FormEvent } from "react";
+import { useState, useEffect, useRef, FormEvent } from "react";
 import { translations } from "./translations";
+import {
+  fetchPrograms, fetchCoaches, fetchPricing, fetchGallery, submitApplication,
+  transformPrograms, transformCoaches, transformPricing,
+  type RawProgram, type RawCoach, type RawSubscriptionTier,
+  type ProgramData, type CoachData, type PricingData,
+} from "./api";
 
 // --- Components ---
 
 import logoSrc from "./assets/logo.png";
+
+// Fixed scroll-progress bar — precise, industrial, pure motion
+const ScrollProgress = () => {
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, { stiffness: 120, damping: 30, mass: 0.4 });
+
+  return (
+    <motion.div
+      style={{ scaleX }}
+      className="fixed top-0 left-0 right-0 h-[2px] bg-accent-blue origin-left z-[60]"
+    />
+  );
+};
+
+// Brutalist running ticker
+const Marquee = ({ items }: { items: string[] }) => {
+  const row = [...items, ...items];
+  return (
+    <div className="relative overflow-hidden border-y border-white/5 bg-bg-secondary/30 py-6 select-none">
+      <motion.div
+        className="flex whitespace-nowrap"
+        animate={{ x: ["0%", "-50%"] }}
+        transition={{ duration: 24, ease: "linear", repeat: Infinity }}
+      >
+        {row.map((item, i) => (
+          <span key={i} className="flex items-center">
+            <span className="mx-8 text-3xl md:text-5xl font-display font-black uppercase tracking-tighter text-transparent" style={{ WebkitTextStroke: '1px rgba(255,255,255,0.25)' }}>
+              {item}
+            </span>
+            <span className="h-2 w-2 bg-accent-blue rotate-45 shrink-0" />
+          </span>
+        ))}
+      </motion.div>
+    </div>
+  );
+};
+
+// Count-up number that fires when scrolled into view
+const AnimatedNumber = ({ value }: { value: string }) => {
+  const ref = useRef<HTMLSpanElement>(null);
+  const inView = useInView(ref, { once: true, margin: "-80px" });
+  const motionVal = useMotionValue(0);
+
+  // Split "500+" -> { num: 500, suffix: "+" }; non-numeric (e.g. "∞") render as-is
+  const match = value.match(/^(\d+)(.*)$/);
+
+  useEffect(() => {
+    if (inView && match) {
+      const controls = animate(motionVal, parseInt(match[1], 10), { duration: 1.4, ease: "easeOut" });
+      const unsub = motionVal.on("change", (v) => {
+        if (ref.current) ref.current.firstChild!.textContent = String(Math.round(v));
+      });
+      return () => { controls.stop(); unsub(); };
+    }
+  }, [inView, match, motionVal]);
+
+  if (!match) return <span>{value}</span>;
+
+  return (
+    <span ref={ref}>
+      <span>0</span>{match[2]}
+    </span>
+  );
+};
 
 const Navbar = ({ onOpenModal, lang, setLang }: { onOpenModal: () => void; lang: 'ru' | 'en' | 'uz'; setLang: (l: 'ru' | 'en' | 'uz') => void }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -48,16 +115,15 @@ const Navbar = ({ onOpenModal, lang, setLang }: { onOpenModal: () => void; lang:
     <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${scrolled ? "bg-bg-primary/95 backdrop-blur-md border-b border-white/10 py-3" : "bg-transparent py-8"}`}>
       <div className="max-w-[1400px] mx-auto px-6">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
+          <a href="#home" aria-label="Family CF — на главную" className="flex items-center gap-4 group">
             <img src={logoSrc} alt="Family CF Logo" className="h-12 w-auto object-contain" />
-            <span className="text-[26px] font-display font-black text-white tracking-tighter uppercase">
+            <span className="text-[22px] font-display font-black text-white tracking-tighter uppercase group-hover:text-accent-blue transition-colors">
               FAMILY<span className="text-accent-blue">_CF</span>
             </span>
-          </div>
+          </a>
           
           <div className="hidden lg:flex items-center space-x-12">
             {[
-              { name: t.home, id: "home" },
               { name: t.about, id: "about" },
               { name: t.programs, id: "programs" },
               { name: t.schedule, id: "schedule" },
@@ -130,7 +196,6 @@ const Navbar = ({ onOpenModal, lang, setLang }: { onOpenModal: () => void; lang:
           className="md:hidden bg-bg-primary border-b border-white/10 px-4 py-8 space-y-6 overflow-hidden"
         >
           {[
-            { name: t.home, id: "home" },
             { name: t.about, id: "about" },
             { name: t.programs, id: "programs" },
             { name: t.schedule, id: "schedule" },
@@ -157,12 +222,12 @@ const Hero = ({ onOpenModal, lang }: { onOpenModal: () => void; lang: 'ru' | 'en
   const t = translations[lang].hero;
 
   return (
-    <section id="home" className="relative h-screen flex items-center justify-center overflow-hidden">
+    <section id="home" className="relative min-h-screen flex items-center justify-center overflow-hidden pt-32 pb-40 lg:pt-24 lg:pb-32">
       <ParallaxBackground />
 
       <div className="relative z-10 max-w-[1400px] mx-auto px-6 w-full">
-        <div className="grid lg:grid-cols-12 gap-12 items-center">
-          <div className="lg:col-span-8 text-left">
+        <div className="text-left">
+          <div>
             <motion.div
               initial={{ opacity: 0, x: -40 }}
               animate={{ opacity: 1, x: 0 }}
@@ -195,131 +260,36 @@ const Hero = ({ onOpenModal, lang }: { onOpenModal: () => void; lang: 'ru' | 'en
               </div>
             </motion.div>
           </div>
-
-          <div className="hidden lg:flex lg:col-span-4 flex-col gap-6 items-end">
-            <div className="flex items-center gap-4 mb-4">
-              <span className="text-[10px] font-black uppercase tracking-[0.5em] text-accent-blue">ПОЧЕМУ МЫ</span>
-              <span className="h-px w-8 bg-accent-blue" />
-            </div>
-            {t.features.map((feature, i) => (
-              <FeatureCard key={i} feature={feature} index={i} />
-            ))}
-          </div>
         </div>
+      </div>
+
+      {/* Running ticker pinned to the bottom of the hero viewport */}
+      <div className="absolute bottom-0 left-0 right-0 z-10">
+        <Marquee items={["WOD", "STRENGTH", "ENDURANCE", "COMMUNITY", "DISCIPLINE", "POWER"]} />
       </div>
     </section>
   );
 };
 
-const FeatureCard = ({ feature, index }: { feature: string; index: number }) => {
-  const [isHovered, setIsHovered] = useState(false);
-
-  const icons = [
-    <Users size={20} key="users" />,
-    <Zap size={20} key="zap" />,
-    <Shield size={20} key="shield" />,
-  ];
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, x: 60, scale: 0.9 }}
-      animate={{ opacity: 1, x: 0, scale: 1 }}
-      transition={{ duration: 0.7, delay: 0.4 + index * 0.2, type: "spring", stiffness: 80 }}
-      whileHover={{ scale: 1.03, x: -8 }}
-      onHoverStart={() => setIsHovered(true)}
-      onHoverEnd={() => setIsHovered(false)}
-      className="relative group cursor-pointer w-full"
-    >
-      {/* Gradient border effect */}
-      <div className="absolute -inset-px bg-gradient-to-r from-accent-blue via-transparent to-accent-blue/50 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500 blur-sm" />
-
-      {/* Main card */}
-      <div className="relative glass-card rounded-2xl p-6 transition-all duration-500 group-hover:bg-white/10">
-        {/* Animated top accent line */}
-        <motion.div
-          className="absolute top-0 left-6 right-6 h-px bg-gradient-to-r from-transparent via-accent-blue to-transparent"
-          animate={{ opacity: isHovered ? 1 : 0 }}
-          transition={{ duration: 0.3 }}
-        />
-
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 flex-1">
-            {/* Icon container */}
-            <motion.div
-              animate={{ rotate: isHovered ? 360 : 0 }}
-              transition={{ duration: 0.6, type: "spring", stiffness: 150 }}
-              className="flex-shrink-0 w-12 h-12 rounded-xl bg-accent-blue/20 border border-accent-blue/30 flex items-center justify-center text-accent-blue group-hover:bg-accent-blue group-hover:text-white transition-all duration-500"
-            >
-              {icons[index] || <Star size={20} />}
-            </motion.div>
-
-            {/* Text */}
-            <div className="flex-1 min-w-0">
-              <div className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500 group-hover:text-accent-blue/70 transition-colors duration-500 mb-1">
-                ПРЕИМУЩЕСТВО 0{index + 1}
-              </div>
-              <div className="text-sm font-black text-white tracking-tight uppercase group-hover:text-accent-blue transition-colors duration-300">
-                {feature}
-              </div>
-            </div>
-          </div>
-
-          {/* Arrow indicator */}
-          <motion.div
-            animate={{ x: isHovered ? 4 : 0, opacity: isHovered ? 1 : 0.3 }}
-            transition={{ duration: 0.3 }}
-            className="flex-shrink-0 text-accent-blue"
-          >
-            <ArrowRight size={16} />
-          </motion.div>
-        </div>
-
-        {/* Shimmer effect on hover */}
-        <motion.div
-          className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none"
-          animate={{ x: isHovered ? "100%" : "-100%" }}
-          transition={{ duration: 0.8, ease: "easeInOut" }}
-        >
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent w-full h-full" />
-        </motion.div>
-      </div>
-
-      {/* Bottom glow */}
-      <motion.div
-        animate={{ opacity: isHovered ? 0.6 : 0 }}
-        transition={{ duration: 0.5 }}
-        className="absolute -bottom-4 left-4 right-4 h-8 bg-accent-blue/20 blur-xl rounded-full"
-      />
-    </motion.div>
-  );
-};
-
 const ParallaxBackground = () => {
-  const [offset, setOffset] = useState(0);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      const scrolled = window.scrollY;
-      setOffset(scrolled * 0.4);
-    };
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
+  const ref = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] });
+  const y = useTransform(scrollYProgress, [0, 1], ["0%", "40%"]);
 
   return (
-    <div className="absolute inset-0 z-0 overflow-hidden">
-      <div
+    <div ref={ref} className="absolute inset-0 z-0 overflow-hidden">
+      <motion.div
         className="absolute inset-0 will-change-transform"
-        style={{ transform: `translateY(${offset}px)` }}
+        style={{ y }}
       >
         <img
           src="https://images.unsplash.com/photo-1541534741688-6078c6bfb5c5?q=80&w=2069&auto=format&fit=crop"
           alt="Elite CrossFit Training"
-          className="w-full h-[120%] object-cover opacity-20 grayscale"
+          className="w-full h-[120%] object-cover opacity-50 grayscale contrast-125"
           referrerPolicy="no-referrer"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-bg-primary/40 via-bg-primary/80 to-bg-primary" />
-      </div>
+        <div className="absolute inset-0 bg-gradient-to-b from-bg-primary/20 via-bg-primary/60 to-bg-primary" />
+      </motion.div>
     </div>
   );
 };
@@ -376,13 +346,13 @@ const About = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
               <img
                 src={src}
                 alt={`CrossFit ${i + 1}`}
-                className="w-full h-full object-cover grayscale group-hover:grayscale-0 group-hover:scale-110 transition-all duration-700"
+                className="w-full h-full object-cover grayscale contrast-110 group-hover:scale-110 transition-transform duration-700"
                 referrerPolicy="no-referrer"
               />
               <div className="absolute inset-0 bg-accent-blue/10 group-hover:bg-transparent transition-all duration-500" />
               <div className="absolute bottom-0 left-0 right-0 p-6 bg-gradient-to-t from-bg-primary to-transparent">
                 <div className="text-[10px] font-black uppercase tracking-[0.3em] text-accent-blue">
-                  {i === 0 ? "Тренировка" : i === 1 ? "Дисциплина" : "Результат"}
+                  {t.galleryLabels[i]}
                 </div>
               </div>
             </motion.div>
@@ -393,9 +363,9 @@ const About = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-white/5 border border-white/5 mb-16">
           {[
             { value: "10+", label: t.years },
-            { value: "500+", label: "Athletes" },
-            { value: "7", label: "Дней в неделю" },
-            { value: "∞", label: "Мотивация" },
+            { value: "500+", label: t.statAthletes },
+            { value: "7", label: t.statDays },
+            { value: "21", label: t.statWod },
           ].map((stat, i) => (
             <motion.div
               key={i}
@@ -405,7 +375,7 @@ const About = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
               transition={{ delay: i * 0.1 }}
               className="bg-bg-primary p-10 text-center"
             >
-              <div className="text-5xl font-black text-white mb-3">{stat.value}</div>
+              <div className="text-5xl font-black text-white mb-3"><AnimatedNumber value={stat.value} /></div>
               <div className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500">{stat.label}</div>
             </motion.div>
           ))}
@@ -440,9 +410,10 @@ const About = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
   );
 };
 
-const Programs = ({ lang, onBookProgram }: { lang: 'ru' | 'en' | 'uz'; onBookProgram: (program: string) => void }) => {
+const Programs = ({ lang, onBookProgram, items }: { lang: 'ru' | 'en' | 'uz'; onBookProgram: (program: string) => void; items?: ProgramData[] }) => {
   const t = translations[lang].programs;
   const [selectedProgram, setSelectedProgram] = useState<null | any>(null);
+  const programItems = items ?? t.items;
 
   return (
     <section id="programs" className="py-20 bg-bg-secondary/50">
@@ -463,7 +434,7 @@ const Programs = ({ lang, onBookProgram }: { lang: 'ru' | 'en' | 'uz'; onBookPro
         </div>
 
         <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-px bg-white/5 border border-white/5">
-          {t.items.map((program, i) => (
+          {programItems.map((program, i) => (
             <motion.div
               key={i}
               initial={{ opacity: 0, y: 20 }}
@@ -598,34 +569,34 @@ const Programs = ({ lang, onBookProgram }: { lang: 'ru' | 'en' | 'uz'; onBookPro
                 <div className="grid grid-cols-3 gap-3 mb-8">
                   <div className="rounded-xl bg-white/5 border border-white/10 p-4 text-center">
                     <div className="text-lg font-black text-white mb-1">{selectedProgram.duration}</div>
-                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Длительность</div>
+                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">{t.durationLabel}</div>
                   </div>
                   <div className="rounded-xl bg-white/5 border border-white/10 p-4 text-center">
                     <div className="text-lg font-black text-accent-blue mb-1">{selectedProgram.intensity}</div>
-                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Интенсивность</div>
+                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">{t.intensityLabel}</div>
                   </div>
                   <div className="rounded-xl bg-white/5 border border-white/10 p-4 text-center">
                     <div className="text-lg font-black text-white mb-1">{selectedProgram.focus.length}</div>
-                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Направлений</div>
+                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">{t.directionsLabel}</div>
                   </div>
                 </div>
 
                 {/* Schedule */}
                 {selectedProgram.schedule && (
                   <div className="mb-8 p-5 rounded-xl bg-white/5 border border-white/10">
-                    <h4 className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500 mb-4">Расписание</h4>
+                    <h4 className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500 mb-4">{t.scheduleLabel}</h4>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="flex items-start gap-3">
                         <Calendar size={18} className="text-accent-blue flex-shrink-0 mt-0.5" />
                         <div>
-                          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">Дни</div>
+                          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">{t.daysLabel}</div>
                           <div className="text-sm font-bold text-white">{selectedProgram.schedule.days}</div>
                         </div>
                       </div>
                       <div className="flex items-start gap-3">
                         <Clock size={18} className="text-accent-blue flex-shrink-0 mt-0.5" />
                         <div>
-                          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">Время</div>
+                          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">{t.timesLabel}</div>
                           <div className="text-sm font-bold text-white">{selectedProgram.schedule.times}</div>
                         </div>
                       </div>
@@ -660,7 +631,7 @@ const Programs = ({ lang, onBookProgram }: { lang: 'ru' | 'en' | 'uz'; onBookPro
                     }}
                     className="flex-1 bg-accent-blue hover:bg-blue-600 text-white font-black py-3.5 rounded-xl uppercase tracking-widest text-xs transition-all"
                   >
-                    Записаться
+                    {t.book}
                   </button>
                   <button
                     onClick={() => setSelectedProgram(null)}
@@ -678,7 +649,7 @@ const Programs = ({ lang, onBookProgram }: { lang: 'ru' | 'en' | 'uz'; onBookPro
   );
 };
 
-const Schedule = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
+const Schedule = ({ lang, onBook }: { lang: 'ru' | 'en' | 'uz'; onBook: (slot: string) => void }) => {
   const t = translations[lang].schedule;
   const days = t.days;
   const currentDayIndex = new Date().getDay(); // 0 (Sun) to 6 (Sat)
@@ -769,7 +740,10 @@ const Schedule = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
                     <div className="text-[10px] font-black text-zinc-500 uppercase tracking-widest">{t.coach} {item.coach}</div>
                   </div>
                 </div>
-                <button className="w-full md:w-auto bg-accent-blue hover:bg-white hover:text-accent-blue text-white px-10 py-4 font-black text-xs uppercase tracking-[0.2em] transition-all border border-accent-blue">
+                <button
+                  onClick={() => onBook(`${activeDay} ${item.time} — ${item.class}`)}
+                  className="w-full md:w-auto bg-accent-blue hover:bg-white hover:text-accent-blue text-white px-10 py-4 font-black text-xs uppercase tracking-[0.2em] transition-all border border-accent-blue"
+                >
                   {t.bookBtn}
                 </button>
               </motion.div>
@@ -786,20 +760,17 @@ const Schedule = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
   );
 };
 
-import { useRef } from "react";
-
-// (Note: you must ensure useRef is imported at the top of App.tsx. I will just include it here if needed or assume it's imported. Wait, I should not break the imports. I'll add useRef to the main imports by making a separate replacement if needed. For now, I will assume it's available or I'll just destructure from React)
-
-const Coaches = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
+const Coaches = ({ lang, items }: { lang: 'ru' | 'en' | 'uz'; items?: CoachData[] }) => {
   const t = translations[lang].coaches;
-  
+
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const images = [
+  const fallbackImages = [
     "https://images.unsplash.com/photo-1548690312-e3b507d17a4d?q=80&w=1974&auto=format&fit=crop",
-    "https://plus.unsplash.com/premium_photo-1664303350992-cc037cc57ea3?q=80&w=2070&auto=format&fit=crop", 
+    "https://plus.unsplash.com/premium_photo-1664303350992-cc037cc57ea3?q=80&w=2070&auto=format&fit=crop",
     "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=2070&auto=format&fit=crop"
   ];
+  const coachItems = items ?? t.items;
 
   const scroll = (direction: 'left' | 'right') => {
     if (scrollRef.current) {
@@ -849,8 +820,8 @@ const Coaches = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
             {/* Native CSS to absolutely hide scrollbar in Webkit */}
             <style>{`.scrollbar-hide::-webkit-scrollbar { display: none; }`}</style>
 
-            {t.items.map((coach, index) => (
-              <motion.div 
+            {coachItems.map((coach, index) => (
+              <motion.div
                 key={index}
                 initial={{ opacity: 0, y: 30 }}
                 whileInView={{ opacity: 1, y: 0 }}
@@ -858,10 +829,10 @@ const Coaches = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
                 transition={{ delay: index * 0.1 }}
                 className="snap-center xl:snap-start shrink-0 w-[85vw] sm:w-[50vw] md:w-[40vw] lg:w-[30vw] xl:w-[25vw] group relative overflow-hidden rounded-3xl bg-bg-primary border border-white/5 aspect-[3/4] cursor-pointer"
               >
-                <img 
-                  src={images[index % images.length]} 
+                <img
+                  src={(coach as CoachData).image || fallbackImages[index % fallbackImages.length]}
                   alt={coach.name} 
-                  className="absolute inset-0 w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-1000 group-hover:scale-110"
+                  className="absolute inset-0 w-full h-full object-cover grayscale contrast-110 transition-transform duration-1000 group-hover:scale-110"
                   referrerPolicy="no-referrer"
                 />
                 
@@ -887,9 +858,8 @@ const Coaches = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
                         {coach.bio}
                       </p>
                       <div className="flex gap-4">
-                        <a href="#" className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all"><Instagram size={16} /></a>
+                        <a href="https://www.instagram.com/family_cf_club/" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all"><Instagram size={16} /></a>
                         <a href="#" className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all"><Facebook size={16} /></a>
-                        <a href="#" className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all"><Twitter size={16} /></a>
                       </div>
                     </div>
                   </div>
@@ -903,8 +873,9 @@ const Coaches = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
   );
 };
 
-const Pricing = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
+const Pricing = ({ lang, items, onSelectPlan }: { lang: 'ru' | 'en' | 'uz'; items?: PricingData[]; onSelectPlan: (plan: string) => void }) => {
   const t = translations[lang].pricing;
+  const pricingItems = items ?? t.items;
   return (
     <section id="pricing" className="py-20">
       <div className="max-w-[1400px] mx-auto px-6">
@@ -921,7 +892,7 @@ const Pricing = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
         </div>
 
         <div className="grid md:grid-cols-3 gap-px bg-white/5 border border-white/5">
-          {t.items.map((plan, i) => (
+          {pricingItems.map((plan, i) => (
             <div key={i} className={`group relative bg-bg-primary p-12 flex flex-col transition-all duration-500 ${i === 1 ? "bg-white/5" : ""}`}>
               <div className="text-[10px] font-black text-accent-blue uppercase tracking-[0.3em] mb-12">0{i+1} / {plan.name}</div>
               
@@ -939,7 +910,10 @@ const Pricing = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
                 ))}
               </ul>
 
-              <button className={`w-full py-5 font-black text-xs uppercase tracking-[0.2em] transition-all border ${i === 1 ? "bg-accent-blue text-white border-accent-blue hover:bg-white hover:text-accent-blue" : "border-white/10 text-white hover:bg-white hover:text-bg-primary"}`}>
+              <button
+                onClick={() => onSelectPlan(plan.name)}
+                className={`w-full py-5 font-black text-xs uppercase tracking-[0.2em] transition-all border ${i === 1 ? "bg-accent-blue text-white border-accent-blue hover:bg-white hover:text-accent-blue" : "border-white/10 text-white hover:bg-white hover:text-bg-primary"}`}
+              >
                 {t.cta}
               </button>
             </div>
@@ -953,8 +927,15 @@ const Pricing = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
 const Contact = ({ lang, onSuccess }: { lang: 'ru' | 'en' | 'uz'; onSuccess: () => void }) => {
   const t = translations[lang].contact;
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const fd = new FormData(e.currentTarget as HTMLFormElement);
+    await submitApplication({
+      name: fd.get('name') as string,
+      phone: '',
+      email: (fd.get('email') as string) || undefined,
+      message: (fd.get('message') as string) || undefined,
+    });
     onSuccess();
   };
 
@@ -986,7 +967,7 @@ const Contact = ({ lang, onSuccess }: { lang: 'ru' | 'en' | 'uz'; onSuccess: () 
             <div className="bg-bg-primary p-10 flex flex-col justify-center">
               <div className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em] mb-4">{t.follow}</div>
               <div className="flex gap-4">
-                <a href="#" className="text-zinc-500 hover:text-white transition-colors"><Instagram size={20} /></a>
+                <a href="https://www.instagram.com/family_cf_club/" target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-white transition-colors"><Instagram size={20} /></a>
                 <a href="#" className="text-zinc-500 hover:text-white transition-colors"><Facebook size={20} /></a>
               </div>
             </div>
@@ -997,16 +978,16 @@ const Contact = ({ lang, onSuccess }: { lang: 'ru' | 'en' | 'uz'; onSuccess: () 
               <div className="grid md:grid-cols-2 gap-8">
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">{t.form.name}</label>
-                  <input type="text" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder={t.form.namePlaceholder} />
+                  <input type="text" name="name" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder={t.form.namePlaceholder} />
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">{t.form.email}</label>
-                  <input type="email" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder={t.form.emailPlaceholder} />
+                  <input type="email" name="email" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder={t.form.emailPlaceholder} />
                 </div>
               </div>
               <div className="space-y-2">
                 <label className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">{t.form.message}</label>
-                <textarea rows={4} required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm resize-none" placeholder={t.form.messagePlaceholder}></textarea>
+                <textarea rows={4} name="message" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm resize-none" placeholder={t.form.messagePlaceholder}></textarea>
               </div>
               <button className="w-full py-5 bg-accent-blue text-white font-black text-xs uppercase tracking-[0.2em] hover:bg-white hover:text-accent-blue transition-all border border-accent-blue">
                 {t.form.send}
@@ -1021,40 +1002,133 @@ const Contact = ({ lang, onSuccess }: { lang: 'ru' | 'en' | 'uz'; onSuccess: () 
 
 const Footer = ({ lang }: { lang: 'ru' | 'en' | 'uz' }) => {
   const t = translations[lang].footer;
+  const c = translations[lang].contact;
+  const nav = translations[lang].nav;
+
+  const navLinks = [
+    { name: nav.about, id: "about" },
+    { name: nav.programs, id: "programs" },
+    { name: nav.schedule, id: "schedule" },
+    { name: nav.coaches, id: "coaches" },
+    { name: nav.pricing, id: "pricing" },
+    { name: nav.contact, id: "contact" },
+  ];
+
+  const titleClass = "text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500 mb-6";
+
   return (
-    <footer className="py-20 border-t border-white/5 bg-bg-primary">
-      <div className="max-w-[1400px] mx-auto px-6">
-        <div className="flex flex-col md:flex-row justify-between items-center gap-12 mb-16">
-          <div className="flex items-center gap-3">
-            <Dumbbell className="text-accent-blue animate-spin-slow" size={32} />
-            <span className="text-2xl font-black text-white tracking-tighter uppercase">
-              FAMILY<span className="text-accent-blue">_CF</span>
-            </span>
+    <footer className="border-t border-white/5 bg-bg-primary">
+      <div className="max-w-[1400px] mx-auto px-6 py-16">
+        <div className="grid gap-12 md:grid-cols-2 lg:grid-cols-4 mb-12">
+          {/* Brand + socials */}
+          <div className="lg:pr-6">
+            <div className="flex items-center gap-3 mb-6">
+              <img src={logoSrc} alt="Family CF Logo" className="h-10 w-auto object-contain" />
+              <span className="text-xl font-black text-white tracking-tighter uppercase">
+                FAMILY<span className="text-accent-blue">_CF</span>
+              </span>
+            </div>
+            <p className="text-sm text-zinc-500 leading-relaxed mb-6">{t.tagline}</p>
+            <div className="flex flex-col gap-3">
+              <span className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-600">{t.followUs}</span>
+              <div className="flex gap-3">
+                <a href="https://t.me/familycfclub" target="_blank" rel="noopener noreferrer" aria-label="Telegram" className="w-10 h-10 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all">
+                  <Send size={16} />
+                </a>
+                <a href="https://www.instagram.com/family_cf_club/" target="_blank" rel="noopener noreferrer" aria-label="Instagram" className="w-10 h-10 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all">
+                  <Instagram size={16} />
+                </a>
+                <a href="#" aria-label="Facebook" className="w-10 h-10 border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-accent-blue hover:border-accent-blue transition-all">
+                  <Facebook size={16} />
+                </a>
+              </div>
+            </div>
           </div>
-          
-          <div className="flex flex-wrap justify-center gap-10 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">
-            <a href="#" className="hover:text-white transition-colors">{t.privacy}</a>
-            <a href="#" className="hover:text-white transition-colors">{t.terms}</a>
-            <a href="#" className="hover:text-white transition-colors">{t.cookies}</a>
-            <a href="#" className="hover:text-white transition-colors">{t.sitemap}</a>
+
+          {/* Navigation */}
+          <div>
+            <h4 className={titleClass}>{t.navTitle}</h4>
+            <ul className="space-y-3">
+              {navLinks.map((l) => (
+                <li key={l.id}>
+                  <a href={`#${l.id}`} className="text-sm font-bold text-zinc-400 hover:text-accent-blue transition-colors uppercase tracking-tight">
+                    {l.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Contacts */}
+          <div>
+            <h4 className={titleClass}>{t.contactsTitle}</h4>
+            <ul className="space-y-5">
+              <li className="flex items-start gap-3">
+                <MapPin size={18} className="text-accent-blue flex-shrink-0 mt-0.5" />
+                <span className="text-sm text-zinc-400 leading-relaxed">{c.address}</span>
+              </li>
+              <li className="flex items-center gap-3">
+                <Phone size={18} className="text-accent-blue flex-shrink-0" />
+                <a href="tel:+998507191900" className="text-sm font-bold text-zinc-300 hover:text-accent-blue transition-colors">+998 50 719 19 00</a>
+              </li>
+              <li className="flex items-center gap-3">
+                <Send size={18} className="text-accent-blue flex-shrink-0" />
+                <a href="https://t.me/familycfclub" target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-zinc-300 hover:text-accent-blue transition-colors">@familycfclub</a>
+              </li>
+            </ul>
+          </div>
+
+          {/* Working hours */}
+          <div>
+            <h4 className={titleClass}>{t.hoursTitle}</h4>
+            <ul className="space-y-3">
+              <li className="flex items-center justify-between gap-4 pb-3 border-b border-white/5">
+                <span className="text-sm font-bold text-zinc-400">{t.weekdays}</span>
+                <span className="text-sm font-black text-white">07:00 – 21:00</span>
+              </li>
+              <li className="flex items-center justify-between gap-4 pb-3 border-b border-white/5">
+                <span className="text-sm font-bold text-zinc-400">{t.saturday}</span>
+                <span className="text-sm font-black text-white">18:00</span>
+              </li>
+              <li className="flex items-center justify-between gap-4">
+                <span className="text-sm font-bold text-zinc-400">{t.sunday}</span>
+                <span className="text-[10px] font-black uppercase tracking-widest text-accent-blue">{t.closed}</span>
+              </li>
+            </ul>
           </div>
         </div>
-        
-        <div className="text-center text-zinc-600 text-[10px] font-black uppercase tracking-[0.3em]">
-          {t.copy}
+
+        {/* Bottom bar */}
+        <div className="flex flex-col md:flex-row items-center justify-between gap-6 pt-8 border-t border-white/5">
+          <div className="text-zinc-600 text-[10px] font-black uppercase tracking-[0.3em] text-center md:text-left">
+            {t.copy}
+          </div>
+          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">
+            <span>{t.developer}: </span>
+            <a href="https://normurodovwork.uz" target="_blank" rel="noopener noreferrer" className="text-zinc-300 hover:text-accent-blue transition-colors">
+              normurodovwork.uz
+            </a>
+          </div>
         </div>
       </div>
     </footer>
   );
 };
 
-const BookingModal = ({ isOpen, onClose, lang, onSuccess, preselectedProgram }: { isOpen: boolean; onClose: () => void; lang: 'ru' | 'en' | 'uz'; onSuccess: () => void; preselectedProgram?: string }) => {
+const BookingModal = ({ isOpen, onClose, lang, onSuccess, preselectedProgram, preselectedSlot, programsList }: { isOpen: boolean; onClose: () => void; lang: 'ru' | 'en' | 'uz'; onSuccess: () => void; preselectedProgram?: string; preselectedSlot?: string; programsList?: Array<{ title: string }> }) => {
   if (!isOpen) return null;
   const t = translations[lang].modal;
   const pt = translations[lang].programs;
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const fd = new FormData(e.currentTarget as HTMLFormElement);
+    await submitApplication({
+      name: fd.get('name') as string,
+      phone: fd.get('phone') as string,
+      program: (fd.get('program') as string) || undefined,
+      slot: preselectedSlot || undefined,
+    });
     onClose();
     onSuccess();
   };
@@ -1074,22 +1148,22 @@ const BookingModal = ({ isOpen, onClose, lang, onSuccess, preselectedProgram }: 
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-            className="relative bg-bg-primary w-full max-w-xl p-12 border border-white/10 overflow-hidden"
+            className="relative bg-bg-primary w-full max-w-xl p-6 md:p-12 border border-white/10 max-h-[90vh] overflow-y-auto"
           >
             <button
               onClick={onClose}
-              className="absolute top-8 right-8 text-zinc-500 hover:text-white transition-colors"
+              className="absolute top-6 right-6 z-10 text-zinc-500 hover:text-white transition-colors"
             >
               <X size={24} />
             </button>
 
-            <div className="mb-12">
+            <div className="mb-8 md:mb-12">
               <div className="text-[10px] font-black uppercase tracking-[0.5em] text-accent-blue mb-4">{t.title}</div>
               <h2 className="text-4xl font-black mb-2">{t.subtitle}</h2>
-              {preselectedProgram && (
+              {(preselectedProgram || preselectedSlot) && (
                 <div className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-blue/10 border border-accent-blue/20">
                   <Zap size={14} className="text-accent-blue" />
-                  <span className="text-sm font-black text-accent-blue uppercase tracking-wider">{preselectedProgram}</span>
+                  <span className="text-sm font-black text-accent-blue uppercase tracking-wider">{preselectedProgram || preselectedSlot}</span>
                 </div>
               )}
             </div>
@@ -1098,22 +1172,23 @@ const BookingModal = ({ isOpen, onClose, lang, onSuccess, preselectedProgram }: 
               <div className="space-y-6">
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">{t.name}</label>
-                  <input type="text" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder={lang === 'ru' ? "Иван Иванов" : lang === 'uz' ? "Ali Valiyev" : "John Doe"} />
+                  <input type="text" name="name" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder={lang === 'ru' ? "Иван Иванов" : lang === 'uz' ? "Ali Valiyev" : "John Doe"} />
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">{t.phone}</label>
-                  <input type="tel" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder="+998 50 719 19 00" />
+                  <input type="tel" name="phone" required className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm" placeholder="+998 50 719 19 00" />
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">{t.program}</label>
                   <select
+                    name="program"
                     defaultValue={preselectedProgram || ''}
                     className="w-full bg-white/5 border border-white/10 p-4 focus:border-accent-blue outline-none transition-colors font-mono text-sm appearance-none"
                   >
                     {preselectedProgram && (
                       <option value={preselectedProgram} className="bg-bg-primary">{preselectedProgram}</option>
                     )}
-                    {pt.items.map((item, idx) => (
+                    {(programsList ?? pt.items).map((item, idx) => (
                       <option key={idx} value={item.title} className="bg-bg-primary">{item.title}</option>
                     ))}
                   </select>
@@ -1151,7 +1226,7 @@ const SuccessModal = ({ isOpen, onClose, lang }: { isOpen: boolean; onClose: () 
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-            className="relative bg-bg-primary w-full max-w-md p-12 border border-white/10 text-center"
+            className="relative bg-bg-primary w-full max-w-md p-6 md:p-12 border border-white/10 text-center max-h-[90vh] overflow-y-auto"
           >
             <div className="w-20 h-20 bg-accent-blue/10 border border-accent-blue/20 flex items-center justify-center mx-auto mb-8 rotate-45">
               <CheckCircle2 size={32} className="text-accent-blue -rotate-45" />
@@ -1175,8 +1250,8 @@ const SuccessModal = ({ isOpen, onClose, lang }: { isOpen: boolean; onClose: () 
   );
 };
 
-const Gallery = () => {
-  const images = [
+const Gallery = ({ images: propImages }: { images?: string[] }) => {
+  const fallbackImages = [
     "https://images.unsplash.com/photo-1534367507873-d2d7e249a3fc?q=80&w=2070&auto=format&fit=crop",
     "https://images.unsplash.com/photo-1517836357463-d25dfeac3438?q=80&w=2070&auto=format&fit=crop",
     "https://images.unsplash.com/photo-1541534741688-6078c6bfb5c5?q=80&w=2069&auto=format&fit=crop",
@@ -1184,27 +1259,41 @@ const Gallery = () => {
     "https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?q=80&w=2070&auto=format&fit=crop",
     "https://images.unsplash.com/photo-1599058917233-358352d02a39?q=80&w=2070&auto=format&fit=crop",
   ];
+  const images = propImages?.length ? propImages : fallbackImages;
 
   return (
     <section className="py-20 bg-bg-primary overflow-hidden">
       <div className="max-w-[1400px] mx-auto px-6">
-        <div className="flex items-center gap-4 mb-12">
+        <div className="flex items-center justify-between gap-4 mb-12">
           <span className="text-[10px] font-black uppercase tracking-[0.5em] text-accent-blue">GALLERY / ATMOSPHERE</span>
+          <a
+            href="https://t.me/familycfclub"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group inline-flex items-center gap-2 border border-white/10 hover:border-accent-blue hover:bg-accent-blue px-4 py-2 transition-all duration-300"
+          >
+            <Send size={14} className="text-accent-blue group-hover:text-white transition-colors" />
+            <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white">Telegram</span>
+          </a>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-px bg-white/5 border border-white/5">
           {images.map((img, i) => (
-            <motion.div 
+            <motion.div
               key={i}
-              whileHover={{ scale: 1.05, zIndex: 10 }}
-              className="aspect-square relative overflow-hidden group cursor-crosshair"
+              initial={{ opacity: 0 }}
+              whileInView={{ opacity: 1 }}
+              viewport={{ once: true }}
+              transition={{ delay: (i % 6) * 0.06 }}
+              whileHover={{ scale: 1.04, zIndex: 10 }}
+              className="aspect-square relative overflow-hidden group"
             >
-              <img 
-                src={img} 
-                alt={`Gallery ${i}`} 
-                className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500"
+              <img
+                src={img}
+                alt={`Gallery ${i}`}
+                className="w-full h-full object-cover grayscale contrast-110 group-hover:contrast-125 transition-all duration-500"
                 referrerPolicy="no-referrer"
               />
-              <div className="absolute inset-0 bg-accent-blue/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+              <div className="absolute inset-0 bg-accent-blue/0 group-hover:bg-accent-blue/15 transition-colors duration-500" />
             </motion.div>
           ))}
         </div>
@@ -1216,26 +1305,50 @@ const Gallery = () => {
 export default function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
-  const [selectedProgramForBooking, setSelectedProgramForBooking] = useState<string>('');
+  const [bookingPrefill, setBookingPrefill] = useState<{ program?: string; slot?: string }>({});
   const [lang, setLang] = useState<'ru' | 'en' | 'uz'>('ru');
 
-  const openBookingModal = (program?: string) => {
-    setSelectedProgramForBooking(program || '');
+  const [rawPrograms, setRawPrograms] = useState<RawProgram[]>([]);
+  const [rawCoaches, setRawCoaches] = useState<RawCoach[]>([]);
+  const [rawPricing, setRawPricing] = useState<RawSubscriptionTier[]>([]);
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+
+  useEffect(() => {
+    fetchPrograms().then(setRawPrograms);
+    fetchCoaches().then(setRawCoaches);
+    fetchPricing().then(setRawPricing);
+    fetchGallery().then(setGalleryImages);
+  }, []);
+
+  const openBookingModal = (prefill: { program?: string; slot?: string } = {}) => {
+    setBookingPrefill(prefill);
     setIsModalOpen(true);
   };
 
   return (
     <div className="min-h-screen font-sans selection:bg-accent-blue selection:text-white bg-bg-primary relative overflow-x-hidden industrial-grid">
       <div className="noise-overlay" />
+      <ScrollProgress />
       <Navbar onOpenModal={() => openBookingModal()} lang={lang} setLang={setLang} />
       <main className="relative z-10">
         <Hero onOpenModal={() => openBookingModal()} lang={lang} />
         <About lang={lang} />
-        <Programs lang={lang} onBookProgram={(program) => openBookingModal(program)} />
-        <Schedule lang={lang} />
-        <Coaches lang={lang} />
-        <Gallery />
-        <Pricing lang={lang} />
+        <Programs
+          lang={lang}
+          onBookProgram={(program) => openBookingModal({ program })}
+          items={rawPrograms.length ? transformPrograms(rawPrograms, lang) : undefined}
+        />
+        <Schedule lang={lang} onBook={(slot) => openBookingModal({ slot })} />
+        <Coaches
+          lang={lang}
+          items={rawCoaches.length ? transformCoaches(rawCoaches, lang) : undefined}
+        />
+        <Gallery images={galleryImages.length ? galleryImages : undefined} />
+        <Pricing
+          lang={lang}
+          items={rawPricing.length ? transformPricing(rawPricing, lang) : undefined}
+          onSelectPlan={(plan) => openBookingModal({ slot: `${translations[lang].pricing.planLabel}: ${plan}` })}
+        />
         <Contact lang={lang} onSuccess={() => setIsSuccessModalOpen(true)} />
       </main>
       <Footer lang={lang} />
@@ -1244,7 +1357,9 @@ export default function App() {
         onClose={() => setIsModalOpen(false)}
         lang={lang}
         onSuccess={() => setIsSuccessModalOpen(true)}
-        preselectedProgram={selectedProgramForBooking}
+        preselectedProgram={bookingPrefill.program}
+        preselectedSlot={bookingPrefill.slot}
+        programsList={rawPrograms.length ? transformPrograms(rawPrograms, lang) : undefined}
       />
       <SuccessModal
         isOpen={isSuccessModalOpen}

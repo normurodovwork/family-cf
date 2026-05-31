@@ -13,6 +13,11 @@
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 100px;
+  }
+
   body {
     @apply bg-bg-primary text-zinc-100 antialiased selection:bg-accent-blue selection:text-white;
   }

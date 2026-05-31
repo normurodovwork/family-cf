@@ -1,0 +1,9 @@
+# Secrets / environment — never commit the real token
+.env
+
+# Collected static files (generated on deploy)
+staticfiles/
+
+# Python caches
+__pycache__/
+*.py[cod]

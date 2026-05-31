@@ -1,0 +1,27 @@
+/* Family_CF — constrain the brand logo in the Jazzmin admin everywhere */
+
+/* Sidebar / top brand logo */
+.brand-image,
+.brand-link img,
+.main-header .nav-link img.brand-image,
+img.site-logo {
+    max-height: 32px !important;
+    width: auto !important;
+    object-fit: contain;
+}
+
+/* Login & register pages logo */
+.login-logo img,
+.register-logo img,
+.login-box img,
+.register-box img {
+    max-height: 72px !important;
+    width: auto !important;
+    object-fit: contain;
+}
+
+/* Keep the brand text vertically aligned next to the smaller logo */
+.brand-link {
+    display: flex;
+    align-items: center;
+}

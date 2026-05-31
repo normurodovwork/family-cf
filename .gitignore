@@ -1,0 +1,14 @@
+# AI agent tooling / scratch (not part of the project)
+.skills/
+.qwen/
+.claude/
+scratch/
+*.orig
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python caches
+__pycache__/
+*.py[cod]
